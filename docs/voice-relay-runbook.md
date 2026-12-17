@@ -161,6 +161,26 @@ curl -X POST "http://VPC_IP:5150/api/web/voice/test-call" \
   -d '{"to":"+33612345678"}'
 ```
 
+### 5.6 SMS forwarding (Twilio number → your phone)
+
+The Twilio number's **"A message comes in"** webhook points to:
+
+```
+https://gafam.cloud/api/voice/sms-forward
+```
+
+Env vars:
+
+```env
+VOICE_SMS_FORWARD_URL=https://gafam.cloud/api/voice/sms-forward
+VOICE_SMS_FORWARD_TO=+33628782725   # defaults to VOICE_CALLER_ID
+```
+
+The VPC validates `X-Twilio-Signature` and returns a TwiML `<Message>` that
+forwards the SMS from the Twilio number to `VOICE_SMS_FORWARD_TO`, with the
+original sender in the body (`From +33...: <body>`). The destination country
+must be allowed in Twilio's SMS geographic permissions.
+
 ---
 
 ## 6. Troubleshooting

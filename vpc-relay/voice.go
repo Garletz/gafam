@@ -46,6 +46,8 @@ type voiceConfig struct {
 	BlockEmergency   bool
 	PublicURL        string
 	StatusURL        string
+	SmsForwardURL    string
+	SmsForwardTo     string
 	TokenTTL         time.Duration
 }
 
@@ -78,6 +80,8 @@ func loadVoiceConfig() voiceConfig {
 		Identity:         strings.TrimSpace(os.Getenv("VOICE_IDENTITY")),
 		PublicURL:        strings.TrimSpace(os.Getenv("VOICE_PUBLIC_URL")),
 		StatusURL:        strings.TrimSpace(os.Getenv("VOICE_STATUS_URL")),
+		SmsForwardURL:    strings.TrimSpace(os.Getenv("VOICE_SMS_FORWARD_URL")),
+		SmsForwardTo:     strings.TrimSpace(os.Getenv("VOICE_SMS_FORWARD_TO")),
 		MaxCallMinutes:   voiceEnvInt("VOICE_MAX_CALL_MINUTES", 30),
 		RateLimitPerHour: voiceEnvInt("VOICE_RATE_LIMIT_PER_HOUR", 10),
 		BlockEmergency:   voiceEnvBool("VOICE_BLOCK_EMERGENCY", true),
@@ -88,6 +92,9 @@ func loadVoiceConfig() voiceConfig {
 	}
 	if cfg.CallerID == "" {
 		cfg.CallerID = cfg.DID
+	}
+	if cfg.SmsForwardTo == "" {
+		cfg.SmsForwardTo = cfg.CallerID
 	}
 	for _, c := range strings.Split(os.Getenv("VOICE_ALLOWED_COUNTRIES"), ",") {
 		c = strings.ToUpper(strings.TrimSpace(c))
@@ -656,4 +663,38 @@ func voiceStatusCallbackHandler(w http.ResponseWriter, r *http.Request) {
 		voiceRecordCall(callSID, "", "", "", status, duration)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func twimlForwardSms(twilioNumber, to, from, body string) string {
+	msg := fmt.Sprintf("From %s: %s", from, body)
+	fromAttr := ""
+	if twilioNumber != "" {
+		fromAttr = fmt.Sprintf(` from="%s"`, xmlEscape(twilioNumber))
+	}
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Message to="%s"%s>%s</Message>
+</Response>`, xmlEscape(to), fromAttr, xmlEscape(msg))
+}
+
+// POST /api/voice/sms-forward — Twilio Messaging webhook.
+// Forwards incoming SMS on the Twilio number to VOICE_SMS_FORWARD_TO.
+func voiceSmsForwardHandler(w http.ResponseWriter, r *http.Request) {
+	cfg := loadVoiceConfig()
+	_ = r.ParseForm()
+
+	if !validateTwilioSignature(cfg.AuthToken, cfg.SmsForwardURL, r) {
+		http.Error(w, "invalid Twilio signature", http.StatusForbidden)
+		return
+	}
+
+	from := r.FormValue("From")
+	body := r.FormValue("Body")
+	to := cfg.SmsForwardTo
+	if to == "" {
+		writeTwiml(w, twimlReject())
+		return
+	}
+	log.Printf("voice: forwarding SMS from %q to %q", from, to)
+	writeTwiml(w, twimlForwardSms(r.FormValue("To"), to, from, body))
 }
