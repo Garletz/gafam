@@ -1,0 +1,132 @@
+# Runbook — Port-out du +18787788940 (Twilio → US Mobile)
+
+> Objectif : transformer le numéro US Twilio `+18787788940` en **vraie ligne mobile**
+> (US Mobile, réseaux Verizon/AT&T/T-Mobile) insérée dans le HONOR X8 5G (slot 2),
+> pour recevoir les OTP (Tinder, sites IA) sans le filtre Twilio `30038`,
+> puis les relayer au VPC via l'APK GAFAM. Le `0628782725` n'est jamais partagé.
+
+## Pourquoi (état vérifié le 2026-12-18)
+
+- Twilio filtre les OTP entrants (`30038 OTP Message Body Filtered`) : le code est
+  rédigé, le message marqué `failed`, le webhook jamais appelé. Compte Full +
+  Trust Hub `twilio-approved` + Global Safe List : aucun effet. Pas de réglage
+  self-service (API `/Settings` → 404).
+- **Super SIM (Twilio IoT, racheté par KORE)** : pas de MSISDN public, SMS =
+  commandes M2M uniquement → ne peut pas recevoir d'OTP tiers (doc KORE officielle).
+- **Port-out Twilio : autorisé et documenté** (Help Center 223179588 / 223179668) :
+  « Twilio generally allows its customers to port away purchased phone numbers ».
+- Après le port, Twilio n'est plus l'opérateur du numéro → plus de filtre `30038`.
+  Tinder voit un vrai numéro mobile US.
+
+## Infos compte (ne pas committer de secrets)
+
+| Champ | Valeur |
+|---|---|
+| End user | Gary Wetzel |
+| Email compte | lixo.argent@gmail.com |
+| Account SID | voir `.env.voice` → `TWILIO_ACCOUNT_SID` (non commité) |
+| 8 derniers caractères (account number port) | `4e1705b7` |
+| 8 derniers chiffres (si le carrier refuse les lettres) | `26417057` |
+| Numéro | `+18787788940` (`PNf5b5d0d6f603d56683aa2e6633cb661e`) |
+| Business name (ancien provider) | `Twilio, Inc.` |
+| PIN + adresse CSR | à demander à **porting@twilio.com** (étape 1) |
+
+## Étape 1 — Email à porting@twilio.com
+
+Depuis l'adresse du compte (lixo.argent@gmail.com). Demander le **PIN** (obligatoire
+pour les numéros US locaux) et l'**adresse CSR/service** du numéro. Texte prêt :
+
+```text
+Subject: Port-out request - PIN and CSR for +18787788940
+
+Hello Twilio Porting Team,
+
+I would like to port my Twilio US local number +18787788940 to another US
+carrier (US Mobile). Following your article "How Do I Port My Phone Numbers
+Away From Twilio?", could you please provide:
+
+1. The port-out PIN for +18787788940.
+2. The Customer Service Record (CSR) / service address on file for this number.
+
+Account details:
+- End user name: Gary Wetzel
+- Account SID: <TWILIO_ACCOUNT_SID from .env.voice> (last 8 characters: 4e1705b7)
+- Account email: lixo.argent@gmail.com
+- Number: +18787788940 (SID PNf5b5d0d6f603d56683aa2e6633cb661e)
+- Account type: Full, Trust Hub approved
+
+Please keep the number active on my account until the port completes.
+I will initiate the port request with the new carrier once I receive
+the PIN and CSR.
+
+Thank you,
+Gary Wetzel
+```
+
+Délai de réponse : généralement 1–2 jours ouvrés.
+
+## Étape 2 — Inscription US Mobile avec port-in
+
+1. `https://app.usmobile.com/dashboard/auth?signup=true` — créer le compte
+   (email + mot de passe ; carte bancaire internationale acceptée, pas de SSN
+   en prépayé).
+2. Choisir **« Transfer my existing number »** (port-in), pas un nouveau numéro.
+   - Numéro : `+18787788940`
+   - Carrier actuel : `Twilio` (si absent de la liste : « Other »)
+   - Account number : `4e1705b7` (ou `26417057` si lettres refusées)
+   - PIN : celui reçu de porting@twilio.com
+   - Nom : Gary Wetzel ; adresse CSR : celle fournie par Twilio
+3. Réseau : **Warp (Verizon)** — éligible au **trial 30 jours gratuits** avec
+   port-in, et WiFi Calling international. (Light Speed/T-Mobile = alternative ;
+   Dark Star/AT&T : WiFi Calling limité aux US.)
+4. Adresse US requise pour l'E911 (standard US, adresse réelle : ami, hôtel,
+   boîte de réexpédition — pas d'identité inventée).
+5. SIM : **Starter Kit physique** (livraison internationale) ou eSIM.
+   ⚠️ Le HONOR X8 5G (VNE-N41) n'a **pas d'eUICC** → SIM physique dans le
+   **slot 2** (DSDS, slot libre), ou variante 9esim ci-dessous.
+6. Ne **pas** résilier le numéro Twilio avant la fin du port. Le port US prend
+   en général quelques jours ouvrés ; le numéro reste chez Twilio jusque-là.
+
+### Variante 9esim (instantanée, sans courrier)
+
+Carte nano-SIM programmable **9esim / Estk.me** (~25 $, eUICC + LPA interne,
+cf. base de connaissances `03_ESIM_EUICC_ISIM_ET_PROVISIONING_GSMA.md`) :
+télécharger le profil eSIM US Mobile via l'app Android 9esim, insérer la carte
+dans le slot 2 du Honor. Même ligne, même numéro, pas d'attente postale.
+
+## Étape 3 — Activation + WiFi Calling
+
+1. Insérer la SIM (slot 2), activer la ligne US Mobile.
+2. Activer **WiFi Calling** (Paramètres → Réseau mobile → Appels WiFi).
+   Depuis la France, la ligne s'enregistre via WiFi → SMS/OTP livrés sans
+   couverture radio US.
+3. Si le Honor n'est pas compatible WiFi Calling US Mobile : fallback =
+   roaming international (réception SMS en roaming) ou la SIM dans un
+   second appareil compatible / routeur 4G.
+4. Test : demander un code Tinder sur `+18787788940` → le SMS doit arriver
+   **en entier** (plus de `**Your Tinder code is**`).
+
+## Étape 4 — Relais GAFAM (déjà en place)
+
+- L'APK GAFAM sur le Honor relaie les SMS entrants au VPC (AES-GCM,
+  `/api/auth/sms/`), le VPC extrait les codes (`sms_codes.go`) et les affiche
+  sur `gafam.cloud`.
+- Vérifier : table `gafam_sms` / codes OTP dans le dashboard après le test Tinder.
+- Le forward Twilio (`gafam_twilio_sms`) devient sans objet pour ce numéro.
+
+## Étape 5 — Après le port (nettoyage)
+
+- Le numéro quitte Twilio : mettre à jour `/root/.env.voice` et `.env.voice`
+  (`VOICE_TWILIO_NUMBER` etc.), retirer le webhook SMS du numéro côté Twilio
+  (il disparaît de lui-même à la fin du port).
+- Décision dialer navigateur : soit un nouveau numéro Twilio local (1,15 $/mois)
+  pour le softphone cloud, soit tout depuis la vraie ligne US.
+- Le solde Twilio (~20 $) reste utilisable (Verify, appels, nouveau numéro).
+- Mettre à jour `docs/voice-relay-runbook.md` en conséquence.
+
+## Risques / notes honnêtes
+
+- Le port peut être rejeté si PIN/CSR incorrects → relancer avec les bonnes infos.
+- WiFi Calling sur appareil non listé : pas garanti → prévoir le fallback roaming.
+- Pendant le port, ne pas envoyer/recevoir d'OTP critiques sur ce numéro.
+- Tinder peut de toute façon refuser certains numéros (rare sur du vrai mobile).
