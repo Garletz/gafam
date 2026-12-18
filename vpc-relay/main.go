@@ -595,6 +595,7 @@ func main() {
 	mux.HandleFunc("GET /api/web/voice/config", sessionMiddleware(voiceConfigHandler))
 	mux.HandleFunc("GET /api/web/voice/calls", sessionMiddleware(voiceCallsHandler))
 	mux.HandleFunc("GET /api/web/voice/calls/{id}", sessionMiddleware(voiceCallStatusHandler))
+	mux.HandleFunc("GET /api/web/voice/twilio-sms", sessionMiddleware(voiceTwilioSmsHandler))
 	mux.HandleFunc("POST /api/voice/twiml", voiceTwimlHandler)
 	mux.HandleFunc("POST /api/voice/status", voiceStatusCallbackHandler)
 	mux.HandleFunc("POST /api/voice/sms-forward", voiceSmsForwardHandler)

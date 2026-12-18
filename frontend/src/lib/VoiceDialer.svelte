@@ -24,6 +24,7 @@
   let elapsed = $state(0);
   let timer: ReturnType<typeof setInterval> | null = null;
   let history: Array<Record<string, any>> = $state([]);
+  let twilioSms: Array<Record<string, any>> = $state([]);
   let micCount = $state(-1);
   let testState: 'idle' | 'sending' | 'sent' | 'error' = $state('idle');
 
@@ -77,6 +78,16 @@
       if (res.ok) history = data.calls || [];
     } catch {
       /* history is best-effort */
+    }
+  }
+
+  async function loadTwilioSms() {
+    try {
+      const res = await fetch(`/api/voice/twilio-sms?${q()}`);
+      const data: any = await res.json();
+      if (res.ok) twilioSms = data.messages || [];
+    } catch {
+      /* best-effort */
     }
   }
 
@@ -281,6 +292,7 @@
   onMount(() => {
     loadConfig();
     loadHistory();
+    loadTwilioSms();
     checkMic();
   });
 
@@ -360,7 +372,7 @@
         >
           {testState === 'sending' ? 'Test en cours…' : 'Test call'}
         </button>
-        <button type="button" class="btn-ghost" onclick={() => { loadConfig(); loadHistory(); }}>
+        <button type="button" class="btn-ghost" onclick={() => { loadConfig(); loadHistory(); loadTwilioSms(); }}>
           Rafraîchir
         </button>
       </div>
@@ -385,6 +397,23 @@
         expliquant le relay et le numéro. Les urgences 112/911 sont bloquées.
       </p>
     </details>
+
+    <div class="voice__twilio">
+      <div class="voice__history-title">SMS reçus sur le numéro Twilio</div>
+      {#if twilioSms.length === 0}
+        <div class="voice__empty">Aucun SMS reçu.</div>
+      {:else}
+        {#each twilioSms as m}
+          <div class="voice__call">
+            <div class="voice__call-main">
+              <span class="voice__call-to">{m.from || '—'}</span>
+              <span class="voice__call-meta">{m.received_at || ''}</span>
+            </div>
+            <div class="voice__call-meta">{m.body}</div>
+          </div>
+        {/each}
+      {/if}
+    </div>
 
     <div class="voice__history">
       <div class="voice__history-title">Derniers appels</div>
@@ -671,6 +700,13 @@
     text-align: center;
     color: #9aa0a6;
     font-size: 12.5px;
+  }
+
+  .voice__twilio {
+    flex-shrink: 0;
+    max-height: 170px;
+    overflow-y: auto;
+    border-top: 1px solid #f1f3f4;
   }
 
   .voice__history {

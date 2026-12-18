@@ -126,6 +126,20 @@ func initVoice() {
 		log.Fatal("Failed to create gafam_calls table:", err)
 	}
 	db.Exec(`CREATE INDEX IF NOT EXISTS idx_gafam_calls_identity_started ON gafam_calls(identity, started_at)`)
+
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS gafam_twilio_sms (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		message_sid TEXT UNIQUE,
+		from_number TEXT,
+		to_number TEXT,
+		body TEXT,
+		received_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);`)
+	if err != nil {
+		log.Fatal("Failed to create gafam_twilio_sms table:", err)
+	}
+	db.Exec(`CREATE INDEX IF NOT EXISTS idx_gafam_twilio_sms_received ON gafam_twilio_sms(received_at)`)
+
 	log.Println("Voice tables initialized.")
 }
 
@@ -690,11 +704,46 @@ func voiceSmsForwardHandler(w http.ResponseWriter, r *http.Request) {
 
 	from := r.FormValue("From")
 	body := r.FormValue("Body")
+	messageSID := r.FormValue("MessageSid")
+	toNumber := r.FormValue("To")
+	if messageSID != "" {
+		if _, err := db.Exec(`INSERT INTO gafam_twilio_sms (message_sid, from_number, to_number, body) VALUES (?, ?, ?, ?) ON CONFLICT(message_sid) DO NOTHING`, messageSID, from, toNumber, body); err != nil {
+			log.Printf("voice: store twilio sms failed: %v", err)
+		}
+	}
 	to := cfg.SmsForwardTo
 	if to == "" {
 		writeTwiml(w, twimlReject())
 		return
 	}
 	log.Printf("voice: forwarding SMS from %q to %q", from, to)
-	writeTwiml(w, twimlForwardSms(r.FormValue("To"), to, from, body))
+	writeTwiml(w, twimlForwardSms(toNumber, to, from, body))
+}
+
+// GET /api/web/voice/twilio-sms — session protected: SMS received on the Twilio number.
+func voiceTwilioSmsHandler(w http.ResponseWriter, r *http.Request) {
+	rows, err := db.Query(`SELECT id, COALESCE(message_sid,''), COALESCE(from_number,''), COALESCE(to_number,''), COALESCE(body,''), COALESCE(received_at,'')
+		FROM gafam_twilio_sms ORDER BY id DESC LIMIT 50`)
+	if err != nil {
+		sendJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
+		return
+	}
+	defer rows.Close()
+
+	out := []map[string]interface{}{}
+	for rows.Next() {
+		var id int
+		var sid, from, to, body, received string
+		if err := rows.Scan(&id, &sid, &from, &to, &body, &received); err == nil {
+			out = append(out, map[string]interface{}{
+				"id":          id,
+				"message_sid": sid,
+				"from":        from,
+				"to":          to,
+				"body":        body,
+				"received_at": received,
+			})
+		}
+	}
+	sendJSON(w, http.StatusOK, map[string]interface{}{"messages": out})
 }
