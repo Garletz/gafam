@@ -29,41 +29,24 @@
 | 8 derniers chiffres (si le carrier refuse les lettres) | `26417057` |
 | Numéro | `+18787788940` (`PNf5b5d0d6f603d56683aa2e6633cb661e`) |
 | Business name (ancien provider) | `Twilio, Inc.` |
-| PIN + adresse CSR | à demander à **porting@twilio.com** (étape 1) |
+| PIN | `.env.voice` → `TWILIO_PORT_OUT_PIN` (reçu le 2026-12-17, ticket **30734501**) |
+| Adresse CSR (officielle, reçue de Twilio) | **Twilio Inc, 548 Market St #14510, San Francisco, CA 94104** |
+| Account number (port) | `4e1705b7` ; si lettres refusées : `26417057` |
+| Preuve de facturation | screenshot console Twilio montrant le numéro (pay-as-you-go, pas de facture) |
 
-## Étape 1 — Email à porting@twilio.com
+## Étape 1 — Email à porting@twilio.com ✅ FAIT
 
-Depuis l'adresse du compte (lixo.argent@gmail.com). Demander le **PIN** (obligatoire
-pour les numéros US locaux) et l'**adresse CSR/service** du numéro. Texte prêt :
+Envoyé le 2026-12-17 depuis lixo.argent@gmail.com. **Réponse reçue** (Shivam Sirohi,
+Twilio Porting Team, ticket 30734501) avec PIN + CSR ci-dessus. Règles Twilio :
 
-```text
-Subject: Port-out request - PIN and CSR for +18787788940
-
-Hello Twilio Porting Team,
-
-I would like to port my Twilio US local number +18787788940 to another US
-carrier (US Mobile). Following your article "How Do I Port My Phone Numbers
-Away From Twilio?", could you please provide:
-
-1. The port-out PIN for +18787788940.
-2. The Customer Service Record (CSR) / service address on file for this number.
-
-Account details:
-- End user name: Gary Wetzel
-- Account SID: <TWILIO_ACCOUNT_SID from .env.voice> (last 8 characters: 4e1705b7)
-- Account email: lixo.argent@gmail.com
-- Number: +18787788940 (SID PNf5b5d0d6f603d56683aa2e6633cb661e)
-- Account type: Full, Trust Hub approved
-
-Please keep the number active on my account until the port completes.
-I will initiate the port request with the new carrier once I receive
-the PIN and CSR.
-
-Thank you,
-Gary Wetzel
-```
-
-Délai de réponse : généralement 1–2 jours ouvrés.
+- **Garder le numéro actif** chez Twilio jusqu'à la fin du port (ne pas le supprimer).
+- **Aucun transfert interne** entre comptes Twilio après dépôt du port.
+- **Désactiver la config urgence** dès le port déposé : `emergency_status` → `Inactive`
+  via API (actuellement `Active`, aucune adresse E911 configurée).
+- LOA US : utiliser **exactement** les détails CSR fournis.
+- **Calendrier fêtes** : ports US/CA/PR suspendus uniquement les jours fériés
+  (24–25 déc, 1er jan) ; ports internationaux suspendus du 19 déc au 4 jan.
+  → Déposer le port US **avant le 24 déc** pour un traitement rapide.
 
 ## Étape 2 — Inscription US Mobile avec port-in
 
@@ -74,8 +57,10 @@ Délai de réponse : généralement 1–2 jours ouvrés.
    - Numéro : `+18787788940`
    - Carrier actuel : `Twilio` (si absent de la liste : « Other »)
    - Account number : `4e1705b7` (ou `26417057` si lettres refusées)
-   - PIN : celui reçu de porting@twilio.com
-   - Nom : Gary Wetzel ; adresse CSR : celle fournie par Twilio
+   - PIN : `TWILIO_PORT_OUT_PIN` dans `.env.voice`
+   - Nom : Gary Wetzel
+   - Adresse CSR (LOA) : **Twilio Inc, 548 Market St #14510, San Francisco, CA 94104**
+   - Si preuve de facturation demandée : screenshot de la console Twilio (onglet Numbers).
 3. Réseau : **Warp (Verizon)** — éligible au **trial 30 jours gratuits** avec
    port-in, et WiFi Calling international. (Light Speed/T-Mobile = alternative ;
    Dark Star/AT&T : WiFi Calling limité aux US.)
