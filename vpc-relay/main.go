@@ -599,6 +599,7 @@ func main() {
 	mux.HandleFunc("POST /api/voice/twiml", voiceTwimlHandler)
 	mux.HandleFunc("POST /api/voice/status", voiceStatusCallbackHandler)
 	mux.HandleFunc("POST /api/voice/sms-forward", voiceSmsForwardHandler)
+	mux.HandleFunc("POST /api/voice/telnyx-sms", voiceTelnyxSmsHandler)
 
 	// VPC↔VPC Federation (Manifest 17 — Poneglyph Part 3)
 	mux.HandleFunc("GET /api/web/links", sessionMiddleware(linksHandler))

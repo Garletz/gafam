@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
@@ -248,5 +250,63 @@ func TestValidateTwilioSignatureDevMode(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/voice/twiml", nil)
 	if !validateTwilioSignature("", "", req) {
 		t.Fatal("empty auth token should be accepted in dev mode")
+	}
+}
+
+func TestValidateTelnyxSignature(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+	body := []byte(`{"data":{"event_type":"message.received"}}`)
+	ts := "1798329600"
+	sig := ed25519.Sign(priv, append(append([]byte(ts), '|'), body...))
+	sigB64 := base64.StdEncoding.EncodeToString(sig)
+	now := time.Unix(1798329600, 0)
+
+	if !validateTelnyxSignature(pubB64, ts, sigB64, body, now) {
+		t.Fatal("valid Telnyx signature rejected")
+	}
+	if validateTelnyxSignature(pubB64, ts, sigB64, []byte(`{"tampered":true}`), now) {
+		t.Fatal("tampered body accepted")
+	}
+	if validateTelnyxSignature(pubB64, ts, sigB64, body, now.Add(6*time.Minute)) {
+		t.Fatal("stale timestamp accepted")
+	}
+	if validateTelnyxSignature(pubB64, ts, "not-base64", body, now) {
+		t.Fatal("invalid signature encoding accepted")
+	}
+	if validateTelnyxSignature("", ts, sigB64, body, now) {
+		t.Fatal("empty public key accepted")
+	}
+}
+
+func TestParseTelnyxSms(t *testing.T) {
+	body := []byte(`{
+		"data": {
+			"event_type": "message.received",
+			"payload": {
+				"id": "84cca175-9755-4859-b67f-4730d7f58aa3",
+				"direction": "inbound",
+				"text": "Your Tinder code is 123456",
+				"from": {"phone_number": "+18552424331"},
+				"to": [{"phone_number": "+18787788940"}]
+			}
+		}
+	}`)
+	id, from, to, text, ok := parseTelnyxSms(body)
+	if !ok {
+		t.Fatal("message.received not parsed")
+	}
+	if id != "84cca175-9755-4859-b67f-4730d7f58aa3" || from != "+18552424331" || to != "+18787788940" || text != "Your Tinder code is 123456" {
+		t.Fatalf("unexpected parse: id=%q from=%q to=%q text=%q", id, from, to, text)
+	}
+
+	if _, _, _, _, ok := parseTelnyxSms([]byte(`{"data":{"event_type":"message.sent"}}`)); ok {
+		t.Fatal("non message.received event should be ignored")
+	}
+	if _, _, _, _, ok := parseTelnyxSms([]byte(`not json`)); ok {
+		t.Fatal("invalid json should be ignored")
 	}
 }

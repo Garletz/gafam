@@ -10,7 +10,7 @@ import type { RequestHandler } from './$types';
 // TwiML.
 
 const SESSION_ACTIONS = new Set(['token', 'config', 'calls', 'test-call', 'twilio-sms']);
-const TWILIO_ACTIONS = new Set(['twiml', 'status', 'sms-forward']);
+const PUBLIC_ACTIONS = new Set(['twiml', 'status', 'sms-forward', 'telnyx-sms']);
 
 type ProxyOpts = {
 	action: string;
@@ -21,6 +21,7 @@ type ProxyOpts = {
 	contentType?: string;
 	extraHeaders?: Record<string, string>;
 	raw?: boolean;
+	rawContentType?: string;
 };
 
 function upstreamPath(action: string): string {
@@ -60,7 +61,7 @@ async function vpcProxy(opts: ProxyOpts): Promise<Response> {
 		if (opts.raw) {
 			return new Response(body, {
 				status,
-				headers: { 'content-type': 'text/xml; charset=utf-8' }
+				headers: { 'content-type': opts.rawContentType || 'text/xml; charset=utf-8' }
 			});
 		}
 		return json(safeJSON(body), { status });
@@ -116,7 +117,7 @@ export const GET: RequestHandler = async ({ params, url, request, platform }) =>
 		if (!vpcUrl || !token) return json({ error: 'Missing vpcUrl/token' }, { status: 400 });
 		return vpcProxy({ action, method: 'GET', vpcUrl, sessionToken: token });
 	}
-	if (TWILIO_ACTIONS.has(action)) {
+	if (PUBLIC_ACTIONS.has(action)) {
 		const vpcUrl = (platform?.env as any)?.VOICE_VPC_URL || '';
 		if (!vpcUrl) return new Response('voice VPC not configured', { status: 503 });
 		const extraHeaders: Record<string, string> = {
@@ -125,7 +126,18 @@ export const GET: RequestHandler = async ({ params, url, request, platform }) =>
 		};
 		const sig = request.headers.get('x-twilio-signature');
 		if (sig) extraHeaders['X-Twilio-Signature'] = sig;
-		return vpcProxy({ action, method: 'GET', vpcUrl, raw: true, extraHeaders });
+		const telnyxSig = request.headers.get('telnyx-signature-ed25519');
+		if (telnyxSig) extraHeaders['Telnyx-Signature-Ed25519'] = telnyxSig;
+		const telnyxTs = request.headers.get('telnyx-timestamp');
+		if (telnyxTs) extraHeaders['Telnyx-Timestamp'] = telnyxTs;
+		return vpcProxy({
+			action,
+			method: 'GET',
+			vpcUrl,
+			raw: true,
+			rawContentType: action === 'telnyx-sms' ? 'application/json' : undefined,
+			extraHeaders
+		});
 	}
 	return json({ error: 'unknown voice action' }, { status: 404 });
 };
@@ -141,7 +153,7 @@ export const POST: RequestHandler = async ({ params, url, request, platform }) =
 		if (!vpcUrl || !token) return json({ error: 'Missing vpcUrl/token' }, { status: 400 });
 		return vpcProxy({ action, method: 'POST', vpcUrl, sessionToken: token, body, contentType });
 	}
-	if (TWILIO_ACTIONS.has(action)) {
+	if (PUBLIC_ACTIONS.has(action)) {
 		const vpcUrl = (platform?.env as any)?.VOICE_VPC_URL || '';
 		if (!vpcUrl) return new Response('voice VPC not configured', { status: 503 });
 		const extraHeaders: Record<string, string> = {
@@ -150,7 +162,20 @@ export const POST: RequestHandler = async ({ params, url, request, platform }) =
 		};
 		const sig = request.headers.get('x-twilio-signature');
 		if (sig) extraHeaders['X-Twilio-Signature'] = sig;
-		return vpcProxy({ action, method: 'POST', vpcUrl, body, contentType, raw: true, extraHeaders });
+		const telnyxSig = request.headers.get('telnyx-signature-ed25519');
+		if (telnyxSig) extraHeaders['Telnyx-Signature-Ed25519'] = telnyxSig;
+		const telnyxTs = request.headers.get('telnyx-timestamp');
+		if (telnyxTs) extraHeaders['Telnyx-Timestamp'] = telnyxTs;
+		return vpcProxy({
+			action,
+			method: 'POST',
+			vpcUrl,
+			body,
+			contentType,
+			raw: true,
+			rawContentType: action === 'telnyx-sms' ? 'application/json' : undefined,
+			extraHeaders
+		});
 	}
 	return json({ error: 'unknown voice action' }, { status: 404 });
 };

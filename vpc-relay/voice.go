@@ -11,6 +11,7 @@ package main
 // No Asterisk, no SIP trunk, no RTP ports. Twilio carries the media.
 
 import (
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/subtle"
@@ -49,6 +50,9 @@ type voiceConfig struct {
 	SmsForwardURL    string
 	SmsForwardTo     string
 	TokenTTL         time.Duration
+	// TelnyxPublicKey is the base64 Ed25519 public key used to verify
+	// Telnyx webhook signatures (telnyx-signature-ed25519 / telnyx-timestamp).
+	TelnyxPublicKey string
 }
 
 func voiceEnvInt(key string, def int) int {
@@ -82,6 +86,7 @@ func loadVoiceConfig() voiceConfig {
 		StatusURL:        strings.TrimSpace(os.Getenv("VOICE_STATUS_URL")),
 		SmsForwardURL:    strings.TrimSpace(os.Getenv("VOICE_SMS_FORWARD_URL")),
 		SmsForwardTo:     strings.TrimSpace(os.Getenv("VOICE_SMS_FORWARD_TO")),
+		TelnyxPublicKey:  strings.TrimSpace(os.Getenv("TELNYX_PUBLIC_KEY")),
 		MaxCallMinutes:   voiceEnvInt("VOICE_MAX_CALL_MINUTES", 30),
 		RateLimitPerHour: voiceEnvInt("VOICE_RATE_LIMIT_PER_HOUR", 10),
 		BlockEmergency:   voiceEnvBool("VOICE_BLOCK_EMERGENCY", true),
@@ -718,6 +723,104 @@ func voiceSmsForwardHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("voice: forwarding SMS from %q to %q", from, to)
 	writeTwiml(w, twimlForwardSms(toNumber, to, from, body))
+}
+
+// validateTelnyxSignature checks the Telnyx Ed25519 webhook signature:
+// base64(Ed25519.Sign(publicKey, timestamp + "|" + rawBody)).
+// Rejects timestamps more than 5 minutes away from now (replay protection).
+func validateTelnyxSignature(publicKeyB64, timestamp, signatureB64 string, body []byte, now time.Time) bool {
+	if publicKeyB64 == "" || timestamp == "" || signatureB64 == "" {
+		return false
+	}
+	ts, err := strconv.ParseInt(strings.TrimSpace(timestamp), 10, 64)
+	if err != nil {
+		return false
+	}
+	if diff := now.Unix() - ts; diff > 300 || diff < -300 {
+		return false
+	}
+	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(publicKeyB64))
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return false
+	}
+	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(signatureB64))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return false
+	}
+	msg := make([]byte, 0, len(timestamp)+1+len(body))
+	msg = append(msg, timestamp...)
+	msg = append(msg, '|')
+	msg = append(msg, body...)
+	return ed25519.Verify(ed25519.PublicKey(pub), msg, sig)
+}
+
+type telnyxWebhook struct {
+	Data struct {
+		EventType string `json:"event_type"`
+		Payload   struct {
+			ID        string `json:"id"`
+			Direction string `json:"direction"`
+			Text      string `json:"text"`
+			From      struct {
+				PhoneNumber string `json:"phone_number"`
+			} `json:"from"`
+			To []struct {
+				PhoneNumber string `json:"phone_number"`
+			} `json:"to"`
+		} `json:"payload"`
+	} `json:"data"`
+}
+
+// parseTelnyxSms extracts the fields we need from a Telnyx message.received
+// event. ok is false for any other event type.
+func parseTelnyxSms(body []byte) (id, from, to, text string, ok bool) {
+	var ev telnyxWebhook
+	if err := json.Unmarshal(body, &ev); err != nil {
+		return "", "", "", "", false
+	}
+	if ev.Data.EventType != "message.received" {
+		return "", "", "", "", false
+	}
+	p := ev.Data.Payload
+	if len(p.To) > 0 {
+		to = p.To[0].PhoneNumber
+	}
+	return p.ID, p.From.PhoneNumber, to, p.Text, true
+}
+
+// POST /api/voice/telnyx-sms — Telnyx Messaging webhook (message.received).
+// Stores incoming SMS in gafam_twilio_sms so the existing dashboard/OTP
+// pipeline shows them without any change.
+func voiceTelnyxSmsHandler(w http.ResponseWriter, r *http.Request) {
+	cfg := loadVoiceConfig()
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		http.Error(w, "failed to read body", http.StatusBadRequest)
+		return
+	}
+	if cfg.TelnyxPublicKey == "" {
+		log.Printf("voice: telnyx webhook received but TELNYX_PUBLIC_KEY is not configured")
+		http.Error(w, "telnyx webhook not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if !validateTelnyxSignature(cfg.TelnyxPublicKey, r.Header.Get("telnyx-timestamp"), r.Header.Get("telnyx-signature-ed25519"), body, time.Now()) {
+		http.Error(w, "invalid Telnyx signature", http.StatusForbidden)
+		return
+	}
+	id, from, to, text, ok := parseTelnyxSms(body)
+	if !ok {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+		return
+	}
+	if id != "" {
+		if _, err := db.Exec(`INSERT INTO gafam_twilio_sms (message_sid, from_number, to_number, body) VALUES (?, ?, ?, ?) ON CONFLICT(message_sid) DO NOTHING`, id, from, to, text); err != nil {
+			log.Printf("voice: store telnyx sms failed: %v", err)
+		}
+	}
+	log.Printf("voice: telnyx SMS stored from %q to %q", from, to)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"ok":true}`))
 }
 
 // GET /api/web/voice/twilio-sms — session protected: SMS received on the Twilio number.

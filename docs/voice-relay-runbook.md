@@ -183,6 +183,29 @@ must be allowed in Twilio's SMS geographic permissions.
 
 ---
 
+### 5.7 Telnyx inbound SMS webhook (alternative to Twilio SMS)
+
+Webhook URL to set on the Telnyx Messaging Profile:
+
+```
+https://gafam.cloud/api/voice/telnyx-sms
+```
+
+Env vars (VPC `/root/.env.voice` + local `.env.voice`):
+
+```env
+TELNYX_PUBLIC_KEY=<base64 Ed25519 public key from Telnyx Mission Control → Webhooks>
+```
+
+The VPC verifies `telnyx-signature-ed25519` / `telnyx-timestamp` (Ed25519 over
+`timestamp|rawBody`, ±5 min replay window), handles `message.received` and
+stores `payload.id`, `payload.from.phone_number`, `payload.to[0].phone_number`
+and `payload.text` in `gafam_twilio_sms` (same table as Twilio). The messages
+therefore show up in `GET /api/web/voice/twilio-sms` and the existing
+dashboard/OTP pipeline. Other event types are acknowledged with `200 {"ok":true}`.
+
+Test (with the real key, from Telnyx's "Webhooks" test tool, or a signed curl).
+
 ## 6. Troubleshooting
 
 | Symptom | Likely cause | Fix |
