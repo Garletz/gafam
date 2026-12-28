@@ -1,6 +1,24 @@
 # Runbook — Port-out du +18787788940 (Twilio → US Mobile)
 
-> Objectif : transformer le numéro US Twilio `+18787788940` en **vraie ligne mobile**
+> **Résultat 2026-12-28 — RÉSOLU via Telnyx (sans port-out ni US Mobile).**
+> Le compte Telnyx (vérifié GitHub → Trial → Paid, adresse de service US à
+> Wilmington) a permis d'acheter le numéro **`+14129391569`** (US local,
+> libellé lookup **« Telnyx LLC »**), messaging profile `gafam-sms`
+> (`4001a2bd-6207-4086-8f9c-5c1a9cec329b`) avec webhook
+> `https://gafam.cloud/api/voice/telnyx-sms` → VPC.
+> **Tinder accepte ce numéro** (contrairement à `+13024397036`, 302, libellé
+> « Telnyx - Windstream - SVR », rejeté avec « Your phone carrier isn't
+> supported » ; ce numéro a été supprimé). OTP Tinder reçu **complet** dans
+> `gafam_twilio_sms` : `Your Tinder code is 490691 …` et numéro vérifié
+> dans Tinder le 28/12. Coût : ~1,10 $/mois + 0,004 $/SMS entrant.
+> Le `+18787788940` reste chez Twilio (utile pour la voix) ; le port-out
+> vers US Mobile n'est plus nécessaire — la commande US Mobile (7,49 $) peut
+> être annulée/laissée de côté, sauf si un vrai mobile US reste souhaité
+> comme secours.
+>
+> ---
+>
+> Objectif initial (conservé pour historique) : transformer le numéro US Twilio `+18787788940` en **vraie ligne mobile**
 > (US Mobile, réseaux Verizon/AT&T/T-Mobile) insérée dans le HONOR X8 5G (slot 2),
 > pour recevoir les OTP (Tinder, sites IA) sans le filtre Twilio `30038`,
 > puis les relayer au VPC via l'APK GAFAM. Le `0628782725` n'est jamais partagé.

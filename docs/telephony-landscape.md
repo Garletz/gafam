@@ -5,7 +5,23 @@
 > utilisable sur le VPC / en cloud, sans exposer le `0628782725`, avec le moins de contraintes
 > possible (KYC, pays, matériel).
 
-## 0. Résumé exécutif
+## 0. Résultat (mise à jour 2026-12-28) — Telnyx validé ✅
+
+- Compte Telnyx : Pretrial → vérification GitHub → Trial ($5) → **Paid** (adresse US
+  de l'ami à Wilmington + TOTP + carte + ~10 $ de crédit) a débloqué les numéros US.
+- **Piège Tinder découvert** : le contrôle opérateur de Tinder rejette certains
+  libellés Telnyx. `+13024397036` (302, lookup `Telnyx - Windstream - SVR`) →
+  **« Your phone carrier isn't supported »**. `+14129391569` (412, lookup
+  `Telnyx LLC`) → **accepté**. Tinder a envoyé le code, reçu **complet** par le
+  webhook Telnyx (`message.received` → Ed25519 → `gafam_twilio_sms` :
+  `Your Tinder code is 490691 …`) et le numéro est **vérifié dans Tinder**.
+- Numéro actif : **`+14129391569`** (id `3124996345190942098`), messaging profile
+  `4001a2bd-6207-4086-8f9c-5c1a9cec329b`, webhook
+  `https://gafam.cloud/api/voice/telnyx-sms`. Le numéro 302 rejeté a été libéré.
+- Le port-out du `+18787788940` et US Mobile ne sont plus nécessaires pour l'OTP
+  Tinder (le `+18787788940` reste chez Twilio pour la voix, avec le filtre 30038).
+
+## 0bis. Résumé exécutif (analyse initiale)
 
 | Rang | Option | Nature | Coût | Verdict |
 |---|---|---|---|---|

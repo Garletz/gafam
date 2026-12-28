@@ -206,6 +206,13 @@ dashboard/OTP pipeline. Other event types are acknowledged with `200 {"ok":true}
 
 Test (with the real key, from Telnyx's "Webhooks" test tool, or a signed curl).
 
+**Live status (2026-12-28)** : numéro `+14129391569` (Telnyx LLC, 412) actif,
+messaging profile `gafam-sms` (`4001a2bd-6207-4086-8f9c-5c1a9cec329b`) →
+webhook vérifié ; OTP Tinder reçu et stocké (`Your Tinder code is 490691 …`),
+numéro vérifié dans Tinder. Ne pas utiliser un numéro Telnyx « Windstream »
+(302 rejeté par Tinder « phone carrier isn't supported ») — préférer un
+libellé lookup « Telnyx LLC ».
+
 ## 6. Troubleshooting
 
 | Symptom | Likely cause | Fix |
