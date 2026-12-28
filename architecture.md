@@ -104,6 +104,9 @@ GAFAM/
 |---|---|---|
 | **Public** | `GET /api/_ping` | Health check |
 | **Public** | `GET /feed` | VPC↔VPC federation feed |
+| **Voice/OTP** | `POST /api/voice/telnyx-sms` | Telnyx inbound SMS webhook (Ed25519) → `gafam_twilio_sms` |
+| **Voice/OTP** | `POST /api/voice/sms-forward` | Twilio inbound SMS webhook (legacy, filtré 30038) |
+| **Web** | `GET /api/web/voice/twilio-sms` | Derniers SMS reçus sur le numéro US (Twilio + Telnyx) |
 | **APK** | `POST /api/auth/sms/` | Encrypted SMS receive |
 | **APK** | `GET /api/auth/sms/outbox` | Outbox polling |
 | **APK** | `POST /api/auth/edge/sync` | L2 inference sync |
@@ -275,6 +278,15 @@ GAFAM/
 | LLM (L3) | DeepSeek V4 / Kimi K3 (OpenAI-compatible API) |
 
 ---
+
+## Current Status (2026-12-28)
+
+- **Ligne OTP US (Telnyx)** : `+14129391569` (profil `gafam-sms`, webhook
+  `https://gafam.cloud/api/voice/telnyx-sms` → VPC → table `gafam_twilio_sms`).
+  OTP Tinder reçu complet et numéro vérifié le 2026-12-28. Détails, coûts,
+  pièges et maintenance : `docs/otp-us-line-archive.md`.
+- **Voice** : dialer navigateur Twilio toujours actif ; le numéro Twilio
+  `+18787788940` n'est plus utilisé pour l'OTP (filtre 30038).
 
 ## Current Status (2026-07-19)
 
