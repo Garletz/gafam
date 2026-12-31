@@ -119,6 +119,10 @@ func unsealSettingsValue(blob string) ([]byte, error) {
 type OutboxParams struct {
 	Recipient string `json:"recipient"`
 	Body      string `json:"body"`
+	// Mode selects the dispatch route: "auto" (SIM when the phone is online,
+	// Twilio cloud fallback when it is offline), "sim" (always queue for the
+	// APK) or "cloud" (always send through Twilio).
+	Mode string `json:"mode"`
 }
 
 func queueOutboxHandler(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +162,28 @@ func queueOutboxHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mode := strings.ToLower(strings.TrimSpace(params.Mode))
+	if mode == "" {
+		mode = "auto"
+	}
+	if mode != "auto" && mode != "sim" && mode != "cloud" {
+		http.Error(w, "Invalid send mode", http.StatusBadRequest)
+		return
+	}
+	fallbackCfg := loadSmsFallbackConfig()
+	toE164, toOK := normalizeSMSRecipient(params.Recipient)
+	cloudEligible := toOK && !smsCloudBlocked(toE164)
+	if mode == "cloud" && !fallbackCfg.Enabled {
+		http.Error(w, "SMS cloud fallback disabled", http.StatusServiceUnavailable)
+		return
+	}
+	if mode == "cloud" && !cloudEligible {
+		http.Error(w, "Recipient not eligible for cloud SMS", http.StatusBadRequest)
+		return
+	}
+	apkOnline := apkRelayOnline()
+	useCloud := mode == "cloud" || (mode == "auto" && !apkOnline && fallbackCfg.Enabled && cloudEligible)
+
 	// Persist in chat history so web UI still shows the message after reload
 	ts := time.Now().UnixMilli()
 	smsId, _, dedupErr := insertSmsDeduped(params.Recipient, params.Body, ts, "outbound")
@@ -165,8 +191,44 @@ func queueOutboxHandler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("queueOutbox: insertSmsDeduped error: %v", dedupErr)
 	}
 
-	stmt := `INSERT INTO gafam_outbox (recipient, body, sms_id) VALUES (?, ?, ?)`
-	res, err := db.Exec(stmt, params.Recipient, params.Body, smsId)
+	if useCloud {
+		sid, sendErr := sendTwilioSMS(fallbackCfg, toE164, params.Body)
+		if sendErr == nil {
+			if smsId > 0 {
+				_, _ = db.Exec(`UPDATE gafam_sms SET status='sent', via='cloud', cloud_sid=?, delivery_status='queued' WHERE id=?`, sid, smsId)
+			}
+			log.Printf("sms fallback: web sent via Twilio to %s (sid %s)", toE164, sid)
+			sendJSON(w, http.StatusOK, map[string]interface{}{
+				"status": "sent_cloud",
+				"id":     smsId,
+				"via":    "cloud",
+				"mode":   mode,
+			})
+			return
+		}
+		log.Printf("sms fallback: web cloud send to %s failed: %v", toE164, sendErr)
+		if mode == "cloud" {
+			if smsId > 0 {
+				_, _ = db.Exec(`UPDATE gafam_sms SET status='failed', via='cloud', delivery_status='failed' WHERE id=?`, smsId)
+			}
+			sendJSON(w, http.StatusBadGateway, map[string]interface{}{
+				"error":  "cloud send failed",
+				"detail": sendErr.Error(),
+			})
+			return
+		}
+		// auto mode: keep the message queued for the phone
+		if smsId > 0 {
+			smsFallbackMarkFailure(smsId)
+		}
+	}
+
+	route := "auto"
+	if mode == "sim" {
+		route = "sim"
+	}
+	stmt := `INSERT INTO gafam_outbox (recipient, body, sms_id, route) VALUES (?, ?, ?, ?)`
+	res, err := db.Exec(stmt, params.Recipient, params.Body, smsId, route)
 	if err != nil {
 		http.Error(w, "Failed to save to outbox", http.StatusInternalServerError)
 		return
@@ -176,6 +238,8 @@ func queueOutboxHandler(w http.ResponseWriter, r *http.Request) {
 	sendJSON(w, http.StatusOK, map[string]interface{}{
 		"status": "queued",
 		"id":     id,
+		"via":    "sim",
+		"mode":   mode,
 	})
 }
 
@@ -278,7 +342,7 @@ func updateSmsStatusHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if params.SmsID > 0 {
-		if _, err := db.Exec(`UPDATE gafam_sms SET status = ? WHERE id = ?`, params.Status, params.SmsID); err != nil {
+		if _, err := db.Exec(`UPDATE gafam_sms SET status = ?, via = CASE WHEN COALESCE(via,'')='' THEN 'sim' ELSE via END WHERE id = ?`, params.Status, params.SmsID); err != nil {
 			log.Printf("sms status: update gafam_sms %d failed: %v", params.SmsID, err)
 		}
 	}
@@ -801,7 +865,7 @@ func getSmsHandler(w http.ResponseWriter, r *http.Request) {
 	if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 10000 {
 		limit = l
 	}
-	rows, err := db.Query("SELECT id, sender, body, timestamp, created_at, status FROM gafam_sms ORDER BY timestamp DESC LIMIT ?", limit)
+	rows, err := db.Query("SELECT id, sender, body, timestamp, created_at, status, COALESCE(via,''), COALESCE(delivery_status,'') FROM gafam_sms ORDER BY timestamp DESC LIMIT ?", limit)
 	if err != nil {
 		http.Error(w, "Database error", http.StatusInternalServerError)
 		return
@@ -811,21 +875,23 @@ func getSmsHandler(w http.ResponseWriter, r *http.Request) {
 	var smsList []map[string]interface{}
 	for rows.Next() {
 		var id int
-		var sender, body, createdAt, status string
+		var sender, body, createdAt, status, via, delivery string
 		var timestamp int64
-		if err := rows.Scan(&id, &sender, &body, &timestamp, &createdAt, &status); err == nil {
+		if err := rows.Scan(&id, &sender, &body, &timestamp, &createdAt, &status, &via, &delivery); err == nil {
 			direction := "inbound"
 			if status == "outbound" || status == "sent" {
 				direction = "outbound"
 			}
 			smsList = append(smsList, map[string]interface{}{
-				"id":         id,
-				"sender":     sender,
-				"body":       body,
-				"timestamp":  timestamp,
-				"created_at": createdAt,
-				"status":     status,
-				"direction":  direction,
+				"id":              id,
+				"sender":          sender,
+				"body":            body,
+				"timestamp":       timestamp,
+				"created_at":      createdAt,
+				"status":          status,
+				"direction":       direction,
+				"via":             via,
+				"delivery_status": delivery,
 			})
 			if direction == "inbound" {
 				if codes := detectSmsCodes(body); len(codes) > 0 {

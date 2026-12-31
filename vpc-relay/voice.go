@@ -50,6 +50,9 @@ type voiceConfig struct {
 	SmsForwardURL    string
 	SmsForwardTo     string
 	TokenTTL         time.Duration
+	// TwilioSmsStatusURL is the exact URL Twilio signs for outbound SMS
+	// delivery callbacks (status callback on Messages.json).
+	TwilioSmsStatusURL string
 	// TelnyxPublicKey is the base64 Ed25519 public key used to verify
 	// Telnyx webhook signatures (telnyx-signature-ed25519 / telnyx-timestamp).
 	TelnyxPublicKey string
@@ -74,19 +77,25 @@ func voiceEnvBool(key string, def bool) bool {
 
 func loadVoiceConfig() voiceConfig {
 	cfg := voiceConfig{
-		AccountSID:       strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID")),
-		APIKey:           strings.TrimSpace(os.Getenv("TWILIO_API_KEY")),
-		APISecret:        strings.TrimSpace(os.Getenv("TWILIO_API_SECRET")),
-		TwiMLAppSID:      strings.TrimSpace(os.Getenv("TWILIO_TWIML_APP_SID")),
-		AuthToken:        strings.TrimSpace(os.Getenv("TWILIO_AUTH_TOKEN")),
-		CallerID:         strings.TrimSpace(os.Getenv("VOICE_CALLER_ID")),
-		DID:              strings.TrimSpace(os.Getenv("VOICE_DID")),
-		Identity:         strings.TrimSpace(os.Getenv("VOICE_IDENTITY")),
-		PublicURL:        strings.TrimSpace(os.Getenv("VOICE_PUBLIC_URL")),
-		StatusURL:        strings.TrimSpace(os.Getenv("VOICE_STATUS_URL")),
-		SmsForwardURL:    strings.TrimSpace(os.Getenv("VOICE_SMS_FORWARD_URL")),
-		SmsForwardTo:     strings.TrimSpace(os.Getenv("VOICE_SMS_FORWARD_TO")),
-		TelnyxPublicKey:  strings.TrimSpace(os.Getenv("TELNYX_PUBLIC_KEY")),
+		AccountSID:      strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID")),
+		APIKey:          strings.TrimSpace(os.Getenv("TWILIO_API_KEY")),
+		APISecret:       strings.TrimSpace(os.Getenv("TWILIO_API_SECRET")),
+		TwiMLAppSID:     strings.TrimSpace(os.Getenv("TWILIO_TWIML_APP_SID")),
+		AuthToken:       strings.TrimSpace(os.Getenv("TWILIO_AUTH_TOKEN")),
+		CallerID:        strings.TrimSpace(os.Getenv("VOICE_CALLER_ID")),
+		DID:             strings.TrimSpace(os.Getenv("VOICE_DID")),
+		Identity:        strings.TrimSpace(os.Getenv("VOICE_IDENTITY")),
+		PublicURL:       strings.TrimSpace(os.Getenv("VOICE_PUBLIC_URL")),
+		StatusURL:       strings.TrimSpace(os.Getenv("VOICE_STATUS_URL")),
+		SmsForwardURL:   strings.TrimSpace(os.Getenv("VOICE_SMS_FORWARD_URL")),
+		SmsForwardTo:    strings.TrimSpace(os.Getenv("VOICE_SMS_FORWARD_TO")),
+		TelnyxPublicKey: strings.TrimSpace(os.Getenv("TELNYX_PUBLIC_KEY")),
+		TwilioSmsStatusURL: func() string {
+			if v := strings.TrimSpace(os.Getenv("TWILIO_SMS_STATUS_URL")); v != "" {
+				return v
+			}
+			return "https://gafam.cloud/api/voice/twilio-sms-status"
+		}(),
 		MaxCallMinutes:   voiceEnvInt("VOICE_MAX_CALL_MINUTES", 30),
 		RateLimitPerHour: voiceEnvInt("VOICE_RATE_LIMIT_PER_HOUR", 10),
 		BlockEmergency:   voiceEnvBool("VOICE_BLOCK_EMERGENCY", true),
@@ -711,10 +720,31 @@ func voiceSmsForwardHandler(w http.ResponseWriter, r *http.Request) {
 	body := r.FormValue("Body")
 	messageSID := r.FormValue("MessageSid")
 	toNumber := r.FormValue("To")
+	newMessage := true
 	if messageSID != "" {
-		if _, err := db.Exec(`INSERT INTO gafam_twilio_sms (message_sid, from_number, to_number, body) VALUES (?, ?, ?, ?) ON CONFLICT(message_sid) DO NOTHING`, messageSID, from, toNumber, body); err != nil {
+		res, err := db.Exec(`INSERT INTO gafam_twilio_sms (message_sid, from_number, to_number, body) VALUES (?, ?, ?, ?) ON CONFLICT(message_sid) DO NOTHING`, messageSID, from, toNumber, body)
+		if err != nil {
 			log.Printf("voice: store twilio sms failed: %v", err)
+		} else if n, _ := res.RowsAffected(); n == 0 {
+			newMessage = false // Twilio webhook retry — already in the conversation
 		}
+	}
+	// Cloud reply from a contact: add it to the conversation thread (gafam_sms)
+	// with via='cloud' so the web chat shows it and the APK can mirror it.
+	if newMessage {
+		ts := time.Now().UnixMilli()
+		if sid, _, derr := insertSmsDeduped(from, body, ts, "inbox"); derr == nil && sid > 0 {
+			if _, err := db.Exec(`UPDATE gafam_sms SET via='cloud', cloud_sid=? WHERE id=?`, messageSID, sid); err != nil {
+				log.Printf("voice: mark cloud sms failed: %v", err)
+			}
+		}
+	}
+	// Legacy forwarding to the real phone (SMS from the Twilio number) is off
+	// by default now that replies are merged + mirrored; opt back in with
+	// SMS_TWIML_FORWARD=1.
+	if strings.ToLower(strings.TrimSpace(os.Getenv("SMS_TWIML_FORWARD"))) != "1" {
+		writeTwiml(w, `<?xml version="1.0" encoding="UTF-8"?><Response></Response>`)
+		return
 	}
 	to := cfg.SmsForwardTo
 	if to == "" {

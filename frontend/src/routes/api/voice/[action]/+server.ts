@@ -10,7 +10,7 @@ import type { RequestHandler } from './$types';
 // TwiML.
 
 const SESSION_ACTIONS = new Set(['token', 'config', 'calls', 'test-call', 'twilio-sms']);
-const PUBLIC_ACTIONS = new Set(['twiml', 'status', 'sms-forward', 'telnyx-sms']);
+const PUBLIC_ACTIONS = new Set(['twiml', 'status', 'sms-forward', 'telnyx-sms', 'twilio-sms-status']);
 
 type ProxyOpts = {
 	action: string;

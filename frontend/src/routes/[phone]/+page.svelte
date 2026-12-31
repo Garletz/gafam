@@ -98,6 +98,10 @@
   let outboxBody = $state('');
   let outboxStatus = $state('');
   let outboxTextarea: HTMLTextAreaElement | null = $state(null);
+  // Dispatch mode: auto (SIM when phone online, Twilio when offline), sim (always queue for APK), cloud (always Twilio)
+  let smsMode: 'auto' | 'sim' | 'cloud' = $state('auto');
+  let smsDispatch = $state<{ apk_online: boolean; apk_last_seen?: string; cloud_enabled: boolean; cloud_from?: string } | null>(null);
+  let lastSmsConfigAt = 0;
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
   let lastDraftPeer: string | null = $state(null);
   let lastDraftSync: number = $state(0);
@@ -247,6 +251,10 @@
   }
 
   onMount(() => {
+    try {
+      const savedMode = localStorage.getItem('gafam_sms_mode');
+      if (savedMode === 'auto' || savedMode === 'sim' || savedMode === 'cloud') smsMode = savedMode;
+    } catch {}
     // Prefer D1 directory token (APK re-pair) over stale browser cookie.
     const serverVpc = (data as any).savedVpcUrl;
     const serverToken = (data as any).sessionToken;
@@ -756,6 +764,7 @@
   async function loadSms() {
     loadContacts();
     loadMms();
+    refreshSmsConfig();
     try {
       const proxyParams = new URLSearchParams({ vpcUrl, token: sessionToken, certFingerprint });
       const res = await fetch(`/api/proxy?${proxyParams.toString()}`);
@@ -835,13 +844,58 @@
     } catch (e) {}
   }
 
+  function setSmsMode(m: 'auto' | 'sim' | 'cloud') {
+    smsMode = m;
+    try { localStorage.setItem('gafam_sms_mode', m); } catch {}
+  }
+
+  async function refreshSmsConfig(force = false) {
+    if (!vpcUrl || !sessionToken) return;
+    const now = Date.now();
+    if (!force && now - lastSmsConfigAt < 4000) return;
+    lastSmsConfigAt = now;
+    try {
+      const p = new URLSearchParams({ vpcUrl, token: sessionToken });
+      const res = await fetch(`/api/proxy/sms-config?${p.toString()}`);
+      if (!res.ok) return;
+      const d = await res.json();
+      if (d && !d.error) smsDispatch = d;
+    } catch {}
+  }
+
+  function shortCloudFrom() {
+    const f = smsDispatch?.cloud_from || '';
+    return f.replace(/^(\+\d)(\d{3})(\d{3})(\d{4})$/, '$1 $2 $3 $4');
+  }
+
+  function smsModeTone(): 'online' | 'cloud' | 'offline' {
+    if (smsMode === 'sim') return smsDispatch?.apk_online ? 'online' : 'offline';
+    if (smsMode === 'cloud') return smsDispatch?.cloud_enabled ? 'cloud' : 'offline';
+    if (!smsDispatch) return 'offline';
+    if (smsDispatch.apk_online) return 'online';
+    return smsDispatch.cloud_enabled ? 'cloud' : 'offline';
+  }
+
+  function smsModeLabel(): string {
+    const online = !!smsDispatch?.apk_online;
+    const cloud = !!smsDispatch?.cloud_enabled;
+    if (smsMode === 'sim') return online ? 'SIM · téléphone en ligne' : 'SIM · téléphone hors ligne — en attente';
+    if (smsMode === 'cloud') return cloud ? `Cloud · Twilio ${shortCloudFrom()}` : 'Cloud · indisponible';
+    if (!smsDispatch) return 'Auto · vérification…';
+    if (online) return 'Auto · téléphone en ligne → SIM';
+    if (cloud) return `Auto · téléphone hors ligne → Twilio ${shortCloudFrom()}`;
+    return 'Auto · téléphone hors ligne → file d’attente';
+  }
+
   async function sendSms(e: Event) {
     e.preventDefault();
     if (!outboxRecipient || !outboxBody) return;
     
     const body = outboxBody;
     const recipient = outboxRecipient;
+    const mode = smsMode;
     outboxBody = ''; // Clear input immediately
+    outboxStatus = '';
     
     // Add optimistic message
     const optMsg = {
@@ -849,12 +903,13 @@
       direction: 'outbound',
       body: body,
       timestamp: Date.now(),
-      status: 'sending'
+      status: 'sending',
+      via: mode === 'cloud' || (mode === 'auto' && smsDispatch && !smsDispatch.apk_online && smsDispatch.cloud_enabled) ? 'cloud' : ''
     };
     optimisticSms = [...optimisticSms, optMsg];
     
     try {
-      const plaintext = JSON.stringify({ recipient, body });
+      const plaintext = JSON.stringify({ recipient, body, mode });
       const encryptedPayload = await encryptAESGCM(plaintext, sessionToken);
       
       const proxyParams = new URLSearchParams({ vpcUrl, token: sessionToken, certFingerprint });
@@ -868,6 +923,14 @@
         outboxStatus = 'Failed to send: HTTP ' + res.status;
         outboxBody = body;
         optimisticSms = optimisticSms.filter(m => m !== optMsg);
+      } else {
+        const result: any = await res.json().catch(() => ({}));
+        if (result?.status === 'sent_cloud' || result?.via === 'cloud') {
+          outboxStatus = 'Envoyé via Twilio (cloud)';
+        }
+        optimisticSms = optimisticSms.filter(m => m !== optMsg);
+        loadSms();
+        refreshSmsConfig(true);
       }
     } catch (err: any) {
       outboxStatus = 'Error: ' + err.message;
@@ -1477,7 +1540,7 @@
                        <span class="msg__status">(Sending...)</span>
                      {:else if sms.direction === 'outbound'}
                        {#if sms.status === 'sent'}
-                         <span class="msg__status msg__status--sent" title="Sent by phone">✓</span>
+                         <span class="msg__status msg__status--sent" title={sms.via === 'cloud' ? 'Envoyé via Twilio (téléphone hors ligne)' : 'Envoyé par le téléphone'}>{sms.via === 'cloud' ? '✓ cloud' : '✓'}</span>
                        {:else if sms.status === 'failed'}
                          <span class="msg__status msg__status--failed" title="Send failed">✗</span>
                        {:else if sms.status === 'outbound'}
@@ -1489,6 +1552,17 @@
               {/each}
             </div>
             <div class="chat-main__input">
+              <div class="sms-mode">
+                <div class="sms-mode__state" title={smsDispatch?.apk_last_seen ? `Téléphone vu : ${smsDispatch.apk_last_seen}` : ''}>
+                  <span class="sms-mode__dot sms-mode__dot--{smsModeTone()}"></span>
+                  <span>{smsModeLabel()}</span>
+                </div>
+                <div class="sms-mode__seg" role="group" aria-label="Mode d’envoi SMS">
+                  <button type="button" class="sms-mode__btn {smsMode === 'auto' ? 'is-active' : ''}" onclick={() => setSmsMode('auto')}>Auto</button>
+                  <button type="button" class="sms-mode__btn {smsMode === 'sim' ? 'is-active' : ''}" onclick={() => setSmsMode('sim')}>SIM</button>
+                  <button type="button" class="sms-mode__btn {smsMode === 'cloud' ? 'is-active' : ''}" onclick={() => setSmsMode('cloud')} disabled={smsDispatch ? !smsDispatch.cloud_enabled : false}>Cloud</button>
+                </div>
+              </div>
               <SmsComposeAids
                 {vpcUrl}
                 {sessionToken}
@@ -2506,6 +2580,18 @@
     justify-content: center;
     color: #5f6368;
   }
+  .sms-mode { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; color: #5f6368; }
+  .sms-mode__state { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .sms-mode__state span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sms-mode__dot { width: 6px; height: 6px; border-radius: 50%; background: #bdc1c6; flex: 0 0 auto; }
+  .sms-mode__dot--online { background: #137333; }
+  .sms-mode__dot--cloud { background: #1a73e8; }
+  .sms-mode__dot--offline { background: #d93025; }
+  .sms-mode__seg { display: inline-flex; border: 1px solid #dfe1e5; border-radius: 999px; overflow: hidden; flex: 0 0 auto; }
+  .sms-mode__btn { border: 0; background: transparent; color: #5f6368; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; padding: 4px 9px; cursor: pointer; }
+  .sms-mode__btn.is-active { background: #202124; color: #ffffff; }
+  .sms-mode__btn:disabled { opacity: .4; cursor: not-allowed; }
+  .sms-mode__btn + .sms-mode__btn { border-left: 1px solid #dfe1e5; }
   .outbox-form { display: flex; gap: 10px; align-items: stretch; }
   .outbox-form textarea {
     flex: 1;

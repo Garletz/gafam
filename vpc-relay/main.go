@@ -282,6 +282,8 @@ func main() {
 
 	initDB()
 	initVoice()
+	initSmsFallback()
+	startSmsFallbackDispatcher()
 	initFeedTables()
 	initLogsStore()
 	initCredentialTables()
@@ -431,6 +433,7 @@ func main() {
 	mux.HandleFunc("POST /api/auth/sms/status", authMiddleware(updateSmsStatusHandler))
 	mux.HandleFunc("GET /api/auth/sms/outbox", authMiddleware(getOutboxHandler))
 	mux.HandleFunc("DELETE /api/auth/sms/outbox", authMiddleware(deleteOutboxHandler))
+	mux.HandleFunc("GET /api/auth/sms/cloud-sync", authMiddleware(smsCloudSyncHandler))
 	mux.HandleFunc("GET /api/auth/sms/draft", authMiddleware(getApkDraftHandler))
 	mux.HandleFunc("PUT /api/auth/sms/draft", authMiddleware(putApkDraftHandler))
 	mux.HandleFunc("POST /api/auth/mms/sync", authMiddleware(syncMmsHandler))
@@ -451,6 +454,7 @@ func main() {
 
 	// Session-protected routes for Web Client
 	mux.HandleFunc("GET /api/web/sms", sessionMiddleware(getSmsHandler))
+	mux.HandleFunc("GET /api/web/sms/config", sessionMiddleware(smsComposeConfigHandler))
 	mux.HandleFunc("DELETE /api/web/sms/conversation", sessionMiddleware(deleteSmsConversationHandler))
 	mux.HandleFunc("POST /api/web/sms/outbox", sessionMiddleware(queueOutboxHandler))
 	mux.HandleFunc("POST /api/web/sms/delete", sessionMiddleware(deleteSmsBulkHandler))
@@ -600,6 +604,7 @@ func main() {
 	mux.HandleFunc("POST /api/voice/status", voiceStatusCallbackHandler)
 	mux.HandleFunc("POST /api/voice/sms-forward", voiceSmsForwardHandler)
 	mux.HandleFunc("POST /api/voice/telnyx-sms", voiceTelnyxSmsHandler)
+	mux.HandleFunc("POST /api/voice/twilio-sms-status", voiceTwilioSmsStatusHandler)
 
 	// VPC↔VPC Federation (Manifest 17 — Poneglyph Part 3)
 	mux.HandleFunc("GET /api/web/links", sessionMiddleware(linksHandler))
