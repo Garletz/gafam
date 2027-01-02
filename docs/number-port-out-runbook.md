@@ -1,5 +1,15 @@
 # Runbook — Port-out du +18787788940 (Twilio → US Mobile)
 
+> **Décision 2027-01-02 — pause « vraie SIM » en attente du passeport.**
+> Telegram refuse les numéros VoIP/CPaaS (preuve Telnyx MDR : SMS de blocage
+> `85474` « Verification codes from messaging platforms are not supported on
+> VoIP numbers »). Pour Telegram (et services exigeant un vrai mobile), on
+> attend : **passeport à jour** + **redirection postale US → France** en place,
+> puis **vraie SIM** (kit US Mobile déjà payé, ou autre opérateur mobile réel).
+> En attendant : `+14129391569` (Telnyx) reste la ligne OTP/Tinder dans le VPC ;
+> le fallback SMS cloud Twilio et le sélecteur Auto/SIM/Cloud sont en prod ;
+> la nouvelle APK (miroir cloud → SMS natif) reste à installer (ADB à rebrancher).
+>
 > **Résultat 2026-12-28 — RÉSOLU via Telnyx (sans port-out ni US Mobile).**
 > Le compte Telnyx (vérifié GitHub → Trial → Paid, adresse de service US à
 > Wilmington) a permis d'acheter le numéro **`+14129391569`** (US local,

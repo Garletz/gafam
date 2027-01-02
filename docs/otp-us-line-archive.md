@@ -82,6 +82,12 @@ Commits : `257749f` (adaptateur + Worker), `4cbf034` (docs résultat).
   avant achat, privilégier le libellé `Telnyx LLC`. Test réel obligatoire in fine.
 
 ### Limites connues
+- **Telegram bloque les OTP vers les numéros VoIP** : le 2027-01-02, Telegram
+  (shortcode `85474`) a répondu sur `+14129391569` par un SMS de blocage
+  (« This message was blocked. Verification codes from messaging platforms are
+  not supported on VoIP numbers due to fraud prevention. ») — aucun code émis.
+  Même famille de blocage possible pour WhatsApp/banques. Solution : un vrai
+  numéro mobile (SIM US Mobile / eSIM mobile réelle), pas un CPaaS.
 - Pas de SMS entrants **internationaux** sur ce numéro (`international_inbound: false`) :
   un SMS depuis un +33 ne sera pas reçu ; les sources US (shortcodes, agrégateurs) passent.
 - **Sortant** : non testé/non configuré (trafic `A2P` ; l'envoi US longue durée nécessiterait
